@@ -19,8 +19,8 @@ Modeled data were obtained from the NSF NCAR Geoscience Data Exchange (GDEX). Mo
 
 Navigate to **BRCP85 Member 1 Ocean Monthly Files** and select **Web Download**. Enter the following filters individually into the File name filter search bar:
 
-* SST: **`\*.pop.h.SST.\*.nc`**
-* SSS: **`\*.pop.h.SSS.\*.nc`**
+* SST: `*.pop.h.SST.*.nc`
+* SSS: `*.pop.h.SSS.*.nc`
 
 Each filter returns 10 NetCDF files spanning January 2006 through December 2100. The raw data files are stored locally and excluded from GitHub because of their size (approximately 16.5 GB for SST and 14.2 GB for SSS).
 
@@ -35,7 +35,7 @@ Each filter returns 10 NetCDF files spanning January 2006 through December 2100.
 
 The analysis was developed in Spyder and converted to a Jupyter notebook for review. The Python script and notebook should be kept in the same folder. The data folder pathway must be adjusted in the run settings to match the location of the downloaded files.
 
-The Python analysis also requires the previously calculated MATLAB AMV index (`AMV\_index\_MESACLIP\_BRCP85\_member\_1.mat`) in the data folder.
+The Python analysis also requires the previously calculated MATLAB AMV index (`AMV_index_MESACLIP_BRCP85_member_1.mat`) in the data folder.
 
 
 
