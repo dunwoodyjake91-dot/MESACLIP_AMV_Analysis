@@ -43,18 +43,33 @@ SCRIPT_PATH = (Path(__file__).resolve() if "__file__" in globals()
 DATA_FOLDER = (SCRIPT_PATH.parents[2] / "DATA - NC Files" /
                "MESACLIP BRCP85 member 1 Ocean Monthly Files")
 # True skips the long full-analysis workflow and runs the EOF figures only.
-EOF_ONLY = False
+EOF_ONLY = True
 # True runs only the spectral analysis, without reading the large NetCDF files.
 # This takes priority over EOF_ONLY.
 SPECTRUM_ONLY = False
 # False skips the slow positive/negative anomaly-map figure rendering.
-MAKE_COMPOSITE_MAPS = True
+MAKE_COMPOSITE_MAPS = False
 # Keep the same EOF grid spacing as before (every third model grid cell).
 EOF_STRIDE = 3
 EOF_PERIODS = ("Annual", "DJF", "MAM", "JJA", "SON")
+# Choose which variable to use for the EOFs. Use ("SST", "SSS") for both.
+#EOF_TARGETS = ("SST", "SSS")
+EOF_TARGETS = ("SSS",)
+#EOF_TARGETS = ("SST",)
+# Test annual lags from -20 to +20 years for SSS PC1 and AMV.
+SSS_MAX_LAG = 20
+# True makes a cleaner two-panel SSS figure: original PC1 vs AMV on top,
+# and lag-adjusted PC1 vs AMV below.
+MAKE_SSS_CONDENSED_FIGURES = True
+# False skips the five original SSS map-plus-time EOF figures when I only want
+# the lag story. Set this to True if I want to keep those maps too.
+KEEP_SSS_EOF_MAPS = False
+# True also plots the older lag-aligned SSS EOF map figures.
+MAKE_LAG_ALIGNED_EOFS = False
 
 
-# A False, False, True will run the entire script without duplicating figures
+# Set EOF_ONLY and SPECTRUM_ONLY to False and MAKE_COMPOSITE_MAPS to True for the full run.
+# Set EOF_TARGETS to ("SST", "SSS") to include both sets of EOF figures.
 # If run its full length it will take multiple minutes to process
 
 # Map bounds go west, east, south, north. Negative longitude means west.
@@ -507,25 +522,25 @@ def plot_core_diagnostics(years, months, positive, negative, distance):
 
 
 # %% [markdown]
-# ## 9. Prepare SST for the EOFs
-# Read SST once for the EOF analysis and calculate annual, DJF, MAM, JJA and SON means. Use
+# ## 9. Prepare SST and SSS for the EOFs
+# Read the selected variable once for the EOFs and calculate annual and seasonal means. Use
 # every third grid cell to reduce memory use. The first DJF has no previous December and is
 # excluded.
 
 # %%
-def read_eof_fields(blocks, grid, stride):
+def read_eof_fields(blocks, grid, stride, variable="SST"):
     from netCDF4 import Dataset
 
     records = {name: [] for name in EOF_PERIODS}
     previous_december = None
     for path, first, last in blocks:
-        print(f"Reading SST fields for EOFs: {first}–{last}", flush=True)
+        print(f"Reading {variable} fields for EOFs: {first}–{last}", flush=True)
         with Dataset(path) as dataset:
             if len(dataset.dimensions["time"]) != 12 * (last - first + 1):
                 raise ValueError(f"Record count does not match filename: {path.name}")
             for year in range(first, last + 1):
                 month_start = (year - first) * 12
-                monthly = read_netcdf(dataset, "SST",
+                monthly = read_netcdf(dataset, variable,
                                       time=slice(month_start, month_start + 12),
                                       nlat=grid.rows, nlon=grid.columns)
                 annual = np.einsum("m,mij->ij", DAYS_PER_MONTH / 365, monthly)
@@ -539,15 +554,15 @@ def read_eof_fields(blocks, grid, stride):
                 records["MAM"].append(monthly[2:5].mean(axis=0)[::stride, ::stride].copy())
                 records["JJA"].append(monthly[5:8].mean(axis=0)[::stride, ::stride].copy())
                 records["SON"].append(monthly[8:11].mean(axis=0)[::stride, ::stride].copy())
-    print("Finished reading annual and seasonal SST fields for the EOFs.", flush=True)
+    print(f"Finished reading annual and seasonal {variable} fields for the EOFs.", flush=True)
     return {name: np.stack(values) for name, values in records.items()}
 
 
 # %% [markdown]
 # ## 10. Calculate the EOF and PC1
 # Remove the linear trend at each wet grid cell and use square-root cell-area weights.
-# Calculate the variance explained and regress SST onto standardized PC1 to express the
-# EOF1 pattern in °C per standard deviation of PC1.
+# Calculate the variance explained and regress SST or SSS onto standardized PC1. The
+# EOF1 pattern is in the original units per standard deviation of PC1.
 
 # %%
 def detrend_eof_block(values, time, time_sum_squares):
@@ -559,7 +574,7 @@ def detrend_eof_block(values, time, time_sum_squares):
 
 
 def calculate_eof(summers, inside, area):
-    """Return weighted variance, annual PC1, and its physical SST pattern."""
+    """Return weighted variance, annual PC1, and its physical spatial pattern."""
     field = summers.reshape(summers.shape[0], -1)
     if summers.ndim != 3 or summers.shape[1:] != area.shape or inside.shape != area.shape:
         raise ValueError("EOF data, area and grid mask do not match.")
@@ -569,7 +584,7 @@ def calculate_eof(summers, inside, area):
     # Only use wet cells with a complete record for the period and a known area.
     cells = np.flatnonzero(valid)
     if cells.size < 10:
-        raise ValueError("Too few complete wet cells for the SST EOF.")
+        raise ValueError("Too few complete wet cells for the EOF.")
     # Use square-root area weights so each cell contributes variance by its area.
     weights = np.sqrt(area.ravel()[cells].astype(float))
     weights /= np.sqrt(np.mean(weights**2))
@@ -588,16 +603,16 @@ def calculate_eof(summers, inside, area):
     eigvals, modes = np.linalg.eigh(covariance / (len(field) - 1))
     eigvals = np.maximum(eigvals[::-1], 0)
     if eigvals[0] == 0:
-        raise ValueError("No SST variance is available for the EOF.")
+        raise ValueError("No variance is available for the EOF.")
     # Variance explained is each mode’s share of the total. PC1 tracks EOF1 by year.
     variance = 100 * eigvals / eigvals.sum()
     pc1 = modes[:, -1] / modes[:, -1].std(ddof=1)
-    print("Projecting PC1 back onto the SST grid.", flush=True)
+    print("Projecting PC1 back onto the ocean grid.", flush=True)
     pattern = np.full(valid.shape, np.nan)
     for chunk in chunks:
         indices = cells[chunk]
         residual = detrend_eof_block(field.T[indices].astype(float), time, time_sum_squares)
-        # Convert PC1 back to a map in °C per standard deviation of PC1.
+        # Convert PC1 back to a map in the original units per standard deviation of PC1.
         pattern[indices] = np.einsum("ij,j->i", residual, pc1) / (len(field) - 1)
     return variance, pc1, pattern.reshape(area.shape)
 
@@ -616,7 +631,7 @@ def eof_worker(input_file, output_file):
 
 
 def calculate_eof_safely(summers, grid, area, stride):
-    # Use a temporary file to pass only the reduced SST data to the worker.
+    # Use a temporary file to pass only the reduced ocean data to the worker.
     # The raw NetCDF files and the saved MATLAB index are not changed.
     with tempfile.TemporaryDirectory(prefix="mesaclip_eof_") as folder:
         input_file = Path(folder) / "input.npz"
@@ -649,8 +664,8 @@ def calculate_eof_safely(summers, grid, area, stride):
 # %% [markdown]
 # ## 12. Plot EOF1 and compare PC1 with AMV
 # Plot the spatial pattern and compare the 11-year averages of PC1 and the detrended annual
-# AMV index. The sign of each EOF is oriented to agree with AMV; correlation is not an
-# independent validation of the SST-derived index.
+# AMV index. The sign of each EOF is oriented to agree with AMV. SSS is compared to
+# the same SST-derived AMV index, not a separate salinity index.
 
 # %%
 def map_eof_pattern(grid, pattern, stride):
@@ -678,25 +693,14 @@ def build_smoothed_amv(years, annual_amv):
     return smooth_centered(local_linear_residual(annual_amv[:, None], years)[:, 0])
 
 
-def plot_eof_period(period, years, annual_amv, grid, area, fields, stride, area_source):
+def new_eof_comparison_figure(period, variable, grid, pattern, variance, stride,
+                              area_source, name):
+    # Keep the same map and layout for the original and lag-aligned figures.
     import cartopy.crs as ccrs
 
-    time_valid = np.isfinite(np.nanmean(fields.reshape(len(years), -1), axis=1))
-    if time_valid.sum() < 10:
-        raise ValueError(f"Too few valid {period} years for the SST EOF.")
-    variance, pc_valid, pattern = calculate_eof_safely(fields[time_valid], grid, area, stride)
-    pc1 = np.full(len(years), np.nan)
-    pc1[time_valid] = pc_valid
-    amv = build_smoothed_amv(years, annual_amv)
-    pc = smooth_centered(pc1)
-    compare = np.isfinite(amv) & np.isfinite(pc)
-    correlation = paired_correlation(pc[compare], amv[compare])
-    if correlation < 0:
-        pc1, pc, pattern, correlation = -pc1, -pc, -pattern, -correlation
-
-    plt.close(f"{period} SST EOF1 and AMV")
+    plt.close(name)
     with plt.ioff():
-        fig = plt.figure(num=f"{period} SST EOF1 and AMV", figsize=(10.5, 8.5),
+        fig = plt.figure(num=name, figsize=(10.5, 8.5),
                          layout="constrained")
     outer = fig.add_gridspec(2, 1, height_ratios=[1.0, 0.9])
     top = outer[0].subgridspec(1, 3, width_ratios=[0.07, 0.88, 0.05])
@@ -716,38 +720,61 @@ def plot_eof_period(period, years, annual_amv, grid, area, fields, stride, area_
                xlabel="Longitude (°)", ylabel="Latitude (°N)")
     map_ax.set_aspect(1 / np.cos(np.deg2rad((south + north) / 2)))
     map_ax.set_anchor("C")
-    fig.colorbar(picture, cax=cax, label="SST (°C per SD of PC1)")
+    fig.colorbar(picture, cax=cax, label=f"{variable} ({VARIABLES[variable][1]} per SD of PC1)")
     area_note = " | estimated cell areas" if area_source != "TAREA" else ""
-    map_ax.set_title(f"{period} SST EOF1 | {variance[0]:.1f}% of variance" + area_note)
+    map_ax.set_title(f"{period} {variable} EOF1 | {variance[0]:.1f}% of variance" + area_note)
 
-    if compare.sum() == 0:
-        raise ValueError(f"No overlapping smoothed {period} PC1 and AMV values.")
-    pc_standard = (pc - np.nanmean(pc[compare])) / np.nanstd(pc[compare], ddof=1)
-    amv_standard = (amv - np.nanmean(amv[compare])) / np.nanstd(amv[compare], ddof=1)
-    ax.plot(years, pc_standard, label=f"{period} SST PC1")
-    ax.plot(years, amv_standard, label="Detrended AMV index")
-    ax.axhline(0, color="k", ls=":")
-    ax.set(title=f"11-year averages | PC1–AMV correlation: {correlation:.2f}",
-           xlabel="Year", ylabel="Standard deviations")
-    ax.legend()
-    ax.grid(alpha=0.25)
-    show_figure(fig)
-    print(f"{period} SST EOF1: {variance[0]:.1f}% of variance; smoothed PC1–AMV r = {correlation:.2f}")
+    return fig, ax
+
+
+def plot_eof_period(period, years, annual_amv, grid, area, fields, stride, area_source,
+                    variable="SST", make_figure=True):
+    time_valid = np.any(np.isfinite(fields.reshape(len(years), -1)), axis=1)
+    if time_valid.sum() < 10:
+        raise ValueError(f"Too few valid {period} years for the {variable} EOF.")
+    variance, pc_valid, pattern = calculate_eof_safely(fields[time_valid], grid, area, stride)
+    pc1 = np.full(len(years), np.nan)
+    pc1[time_valid] = pc_valid
+    amv = build_smoothed_amv(years, annual_amv)
+    pc = smooth_centered(pc1)
+    compare = np.isfinite(amv) & np.isfinite(pc)
+    correlation = paired_correlation(pc[compare], amv[compare])
+    if correlation < 0:
+        pc1, pc, pattern, correlation = -pc1, -pc, -pattern, -correlation
+
+    if make_figure:
+        fig, ax = new_eof_comparison_figure(
+            period, variable, grid, pattern, variance, stride, area_source,
+            f"{period} {variable} EOF1 and AMV")
+
+        if compare.sum() == 0:
+            raise ValueError(f"No overlapping smoothed {period} PC1 and AMV values.")
+        pc_standard = (pc - np.nanmean(pc[compare])) / np.nanstd(pc[compare], ddof=1)
+        amv_standard = (amv - np.nanmean(amv[compare])) / np.nanstd(amv[compare], ddof=1)
+        ax.plot(years, pc_standard, label=f"{period} {variable} PC1")
+        ax.plot(years, amv_standard, label="Detrended AMV index")
+        ax.axhline(0, color="k", ls=":")
+        ax.set(title=f"11-year averages | PC1–AMV correlation: {correlation:.2f}",
+               xlabel="Year", ylabel="Standard deviations")
+        ax.legend()
+        ax.grid(alpha=0.25)
+        show_figure(fig)
+    print(f"{period} {variable} EOF1: {variance[0]:.1f}% of variance; smoothed PC1–AMV r = {correlation:.2f}")
     return {"variance": variance, "pc1": pc1, "pattern": pattern,
             "correlation": correlation, "valid_years": years[time_valid]}
 
 
 # %% [markdown]
 # ## 13. Compare EOF variance by season
-# Compare the first ten EOF modes for the annual and seasonal SST fields. The bar chart
+# Compare the first ten EOF modes for the annual and seasonal fields. The bar chart
 # shows each period separately because the variance percentages from separate EOF analyses
 # should not be added together.
 
 # %%
-def plot_eof_variance_summary(eof_results):
+def plot_eof_variance_summary(eof_results, variable="SST"):
     # Close the old summary if I am rerunning this figure in Spyder.
-    plt.close("North Atlantic SST EOF variance by period")
-    fig, ax = new_figure("North Atlantic SST EOF variance by period", figsize=(11, 5.6))
+    plt.close(f"North Atlantic {variable} EOF variance by period")
+    fig, ax = new_figure(f"North Atlantic {variable} EOF variance by period", figsize=(11, 5.6))
     modes = np.arange(1, 11)
     periods = list(EOF_PERIODS)
     width = 0.16
@@ -766,7 +793,7 @@ def plot_eof_variance_summary(eof_results):
                     ha="left", va="center", fontsize=8)
 
     ax.set(xlabel="EOF mode", ylabel="Variance explained (%)",
-           title="North Atlantic SST EOF variance explained")
+           title=f"North Atlantic {variable} EOF variance explained")
     ax.set_xticks(modes)
     ax.set_xlim(0.5, 10.5)
     # Leave room above the bars for the angled percentage labels.
@@ -778,15 +805,265 @@ def plot_eof_variance_summary(eof_results):
     show_figure(fig)
 
 
-def run_eofs(years, annual_amv, grid, first_file, eof_fields, stride, area_info=None):
+# %% [markdown]
+# ## 13b. Compare the lag between AMV and salinity PC1
+# Compare the detrended AMV index and SSS PC1 at different annual lags. A positive lag
+# means salinity follows AMV. Compare the unsmoothed series and the same 11-year running
+# averages used in the EOF figures. The EOF sign is kept the same as in the maps.
+# The peak correlations are descriptive; smoothing and the short record limit their
+# statistical interpretation.
+
+# %%
+def annual_lag_correlation(amv, pc1, lags):
+    # Match AMV in year t with salinity PC1 in year t + lag.
+    # Do not wrap the end of the record back to the beginning or fill missing years.
+    amv = np.asarray(amv, dtype=float)
+    pc1 = np.asarray(pc1, dtype=float)
+    if amv.ndim != 1 or pc1.shape != amv.shape:
+        raise ValueError("Lag correlation needs two series on the same annual time axis.")
+    correlations = np.full(len(lags), np.nan)
+    counts = np.zeros(len(lags), dtype=int)
+    for i, lag in enumerate(lags):
+        indices = np.arange(max(0, -lag), min(len(amv), len(amv) - lag))
+        x, y = amv[indices], pc1[indices + lag]
+        valid = np.isfinite(x) & np.isfinite(y)
+        counts[i] = valid.sum()
+        correlations[i] = paired_correlation(x, y)
+    return correlations, counts
+
+
+def plot_sss_lag_correlation(years, annual_amv, eof_results):
+    # The PC1 series already has the local linear trends removed during the EOF calculation.
+    amv = local_linear_residual(annual_amv[:, None], years)[:, 0]
+    smoothed_amv = smooth_centered(amv)
+    lags = np.arange(-SSS_MAX_LAG, SSS_MAX_LAG + 1)
+    fig, axes = new_figure("SSS PC1 and AMV annual lag correlations", 2, 1,
+                           figsize=(11, 8), sharex=True, sharey=True)
+    outputs = {"lags": lags}
+    for ax, mode, amv_series, title in zip(
+            axes, ("annual", "smoothed"), (amv, smoothed_amv),
+            ("Unsmoothed annual and seasonal PC1", "11-year running averages")):
+        outputs[mode] = {}
+        for period in EOF_PERIODS:
+            pc1 = eof_results[period]["pc1"]
+            if mode == "smoothed":
+                pc1 = smooth_centered(pc1)
+            r, counts = annual_lag_correlation(amv_series, pc1, lags)
+            # Mark the largest signed correlation, not the largest absolute correlation.
+            # Keep the original EOF sign rather than flipping it at each lag.
+            peak_lag, peak_r = None, np.nan
+            label = period
+            if np.any(np.isfinite(r)):
+                peak = int(np.nanargmax(r))
+                peak_lag, peak_r = int(lags[peak]), float(r[peak])
+                label = f"{period} ({peak_lag:+d} yr, r={peak_r:.2f})"
+            line, = ax.plot(lags, r, lw=1.6, label=label)
+            if peak_lag is not None:
+                ax.scatter(peak_lag, peak_r, color=line.get_color(), s=30, zorder=4)
+                print(f"SSS {period} {mode}: peak r={peak_r:.3f} at {peak_lag:+d} years "
+                      f"({counts[peak]} paired years); zero-lag r={r[lags == 0][0]:.3f}")
+            outputs[mode][period] = {"correlation": r, "paired_years": counts,
+                                     "peak_lag": peak_lag, "peak_r": peak_r}
+        ax.axhline(0, color="k", lw=0.8, ls=":")
+        ax.axvline(0, color="k", lw=0.8, ls="--")
+        ax.set(title=title, ylabel="Pearson correlation (r)", ylim=(-1, 1))
+        ax.grid(alpha=0.25)
+        ax.legend(loc="best", fontsize=9, ncol=2)
+    axes[-1].set(xlabel="Lag (years) | Positive = salinity follows AMV",
+                 xlim=(-SSS_MAX_LAG, SSS_MAX_LAG), xticks=np.arange(-SSS_MAX_LAG, SSS_MAX_LAG + 1, 5))
+    fig.suptitle("North Atlantic SSS PC1 and detrended AMV lag correlation")
+    show_figure(fig)
+    return outputs
+
+
+# %% [markdown]
+# ## 13c. Compare SSS EOF1 with AMV after accounting for the lag
+# Use the peak correlation from the 11-year lag analysis for each period. Shift PC1
+# onto the AMV year axis and only plot years where both series are available. The
+# original EOF map and variance do not change because only the time series is shifted.
+# These are exploratory alignments using lags selected from the same model record.
+
+# %%
+def align_pc1_with_amv(amv, pc1, lag):
+    # Positive lag matches AMV in year t with salinity in year t + lag.
+    # Negative lag means salinity leads AMV. Do not wrap or extrapolate the record.
+    amv = np.asarray(amv, dtype=float)
+    pc1 = np.asarray(pc1, dtype=float)
+    if amv.ndim != 1 or pc1.shape != amv.shape:
+        raise ValueError("Alignment needs two series on the same annual time axis.")
+    lag = int(lag)
+    indices = np.arange(max(0, -lag), min(len(amv), len(amv) - lag))
+    aligned = np.full_like(amv, np.nan)
+    aligned[indices] = pc1[indices + lag]
+    valid = np.isfinite(amv) & np.isfinite(aligned)
+    return aligned, valid
+
+
+def standardize_on_mask(series, valid):
+    standardized = np.full(len(series), np.nan)
+    valid = np.asarray(valid, dtype=bool)
+    if valid.sum() < 2:
+        return standardized
+    sigma = np.nanstd(series[valid], ddof=1)
+    if not np.isfinite(sigma) or sigma == 0:
+        return standardized
+    standardized[valid] = (series[valid] - np.nanmean(series[valid])) / sigma
+    return standardized
+
+
+def plot_sss_condensed_comparisons(years, annual_amv, eof_results):
+    # Keep the focus on the delayed salinity response rather than the weak map patterns.
+    amv = build_smoothed_amv(years, annual_amv)
+    outputs = {}
+    for period in EOF_PERIODS:
+        original = eof_results[period]
+        pc = smooth_centered(original["pc1"])
+        compare = np.isfinite(amv) & np.isfinite(pc)
+        original_r = paired_correlation(amv[compare], pc[compare])
+        if not np.isfinite(original_r):
+            original_r = original["correlation"]
+        lag_result = eof_results["lag_correlation"]["smoothed"][period]
+        lag = lag_result["peak_lag"]
+        if lag is None:
+            print(f"Skipping condensed {period} SSS comparison: no valid peak lag.", flush=True)
+            continue
+        aligned, valid = align_pc1_with_amv(amv, pc, lag)
+        lag_r = paired_correlation(amv[valid], aligned[valid])
+        if not np.isfinite(lag_r):
+            print(f"Skipping condensed {period} SSS comparison: no valid lag-adjusted correlation.", flush=True)
+            continue
+
+        original_pc_standard = standardize_on_mask(pc, compare)
+        original_amv_standard = standardize_on_mask(amv, compare)
+        aligned_pc_standard = standardize_on_mask(aligned, valid)
+        aligned_amv_standard = standardize_on_mask(amv, valid)
+
+        name = f"{period} SSS and AMV comparison"
+        fig, axes = new_figure(name, 2, 1, figsize=(10.5, 7.8), sharex=True)
+        fig.suptitle(f"{period} SSS PC1 and detrended AMV")
+
+        axes[0].plot(years, original_pc_standard, label=f"{period} SSS PC1")
+        axes[0].plot(years, original_amv_standard, label="Detrended AMV index")
+        axes[0].axhline(0, color="k", ls=":")
+        axes[0].set(title=f"Original | r = {original_r:.2f}",
+                    ylabel="Standard deviations",
+                    xlim=(years[0], years[-1]))
+        axes[0].legend()
+        axes[0].grid(alpha=0.25)
+
+        if lag > 0:
+            lag_text = f"Lag-adjusted (+{lag} yr) | r = {lag_r:.2f}"
+            pc_label = f"Lag-adjusted {period} SSS PC1 (+{lag} yr)"
+        elif lag < 0:
+            lag_text = f"Lag-adjusted ({lag} yr) | r = {lag_r:.2f}"
+            pc_label = f"Lag-adjusted {period} SSS PC1 ({lag} yr)"
+        else:
+            lag_text = f"Lag-adjusted (0 yr) | r = {lag_r:.2f}"
+            pc_label = f"Lag-adjusted {period} SSS PC1"
+        axes[1].plot(years, aligned_pc_standard, label=pc_label)
+        axes[1].plot(years, aligned_amv_standard, label="Detrended AMV index")
+        axes[1].axhline(0, color="k", ls=":")
+        axes[1].set(title=lag_text,
+                    xlabel="Year | Positive lag means salinity follows AMV",
+                    ylabel="Standard deviations",
+                    xlim=(years[0], years[-1]))
+        axes[1].legend()
+        axes[1].grid(alpha=0.25)
+        show_figure(fig)
+
+        outputs[period] = {"original_correlation": original_r,
+                           "lag": int(lag),
+                           "lag_adjusted_correlation": lag_r,
+                           "original_pc1_standardized": original_pc_standard,
+                           "original_amv_standardized": original_amv_standard,
+                           "aligned_pc1_standardized": aligned_pc_standard,
+                           "aligned_amv_standardized": aligned_amv_standard,
+                           "paired_years": years[valid]}
+        print(f"{period} condensed SSS comparison: original r={original_r:.3f}; "
+              f"lag-adjusted r={lag_r:.3f} at {lag:+d} years.", flush=True)
+    return outputs
+
+
+def plot_lag_aligned_sss_eofs(years, annual_amv, grid, stride, eof_results):
+    amv = build_smoothed_amv(years, annual_amv)
+    outputs = {}
+    for period in EOF_PERIODS:
+        original = eof_results[period]
+        lag_result = eof_results["lag_correlation"]["smoothed"][period]
+        lag = lag_result["peak_lag"]
+        if lag is None:
+            print(f"Skipping lag-aligned {period} SSS EOF: no valid peak lag.", flush=True)
+            continue
+        pc = smooth_centered(original["pc1"])
+        aligned, valid = align_pc1_with_amv(amv, pc, lag)
+        correlation = paired_correlation(amv[valid], aligned[valid])
+        if not np.isfinite(correlation):
+            print(f"Skipping lag-aligned {period} SSS EOF: no valid correlation.", flush=True)
+            continue
+
+        # Standardize both curves using only their overlapping years.
+        pc_standard = np.full(len(years), np.nan)
+        amv_standard = np.full(len(years), np.nan)
+        pc_standard[valid] = ((aligned[valid] - aligned[valid].mean()) /
+                              aligned[valid].std(ddof=1))
+        amv_standard[valid] = ((amv[valid] - amv[valid].mean()) /
+                               amv[valid].std(ddof=1))
+        fig, ax = new_eof_comparison_figure(
+            period, "SSS", grid, original["pattern"], original["variance"], stride,
+            eof_results["eof_area_source"], f"{period} SSS EOF1 and AMV - lag aligned")
+        if lag > 0:
+            lag_text = f"SSS follows AMV by {lag} years"
+        elif lag < 0:
+            lag_text = f"SSS leads AMV by {-lag} years"
+        else:
+            lag_text = "Zero lag"
+        ax.plot(years, pc_standard, label=f"{period} SSS PC1 (year t {lag:+d})")
+        ax.plot(years, amv_standard, label="Detrended AMV index (year t)")
+        ax.axhline(0, color="k", ls=":")
+        ax.set(title=f"11-year averages | {lag_text} | r = {correlation:.2f}",
+               xlabel="AMV year (t)", ylabel="Standard deviations",
+               xlim=(years[0], years[-1]))
+        ax.legend()
+        ax.grid(alpha=0.25)
+        show_figure(fig)
+        outputs[period] = {"lag": lag, "correlation": correlation,
+                           "paired_years": years[valid], "aligned_pc1": aligned,
+                           "pc1_standardized": pc_standard,
+                           "amv_standardized": amv_standard}
+        print(f"{period} SSS lag-aligned EOF: {lag:+d} years, r={correlation:.3f} "
+              f"({valid.sum()} paired years). Original zero-lag r={original['correlation']:.3f}",
+              flush=True)
+    return outputs
+
+
+def run_eofs(years, annual_amv, grid, first_file, eof_fields, stride, area_info=None,
+             variable="SST"):
     area, area_source = get_eof_area(first_file, grid, stride) if area_info is None else area_info
     results = {"eof_area_source": area_source}
+    make_maps = not (variable == "SSS" and MAKE_SSS_CONDENSED_FIGURES and not KEEP_SSS_EOF_MAPS)
     for period in EOF_PERIODS:
-        print(f"Calculating area-weighted {period} SST EOF.", flush=True)
+        print(f"Calculating area-weighted {period} {variable} EOF.", flush=True)
         results[period] = plot_eof_period(period, years, annual_amv, grid, area,
-                                          eof_fields[period], stride, area_source)
-    plot_eof_variance_summary(results)
+                                          eof_fields[period], stride, area_source,
+                                          variable=variable, make_figure=make_maps)
+    plot_eof_variance_summary(results, variable=variable)
+    if variable == "SSS":
+        results["lag_correlation"] = plot_sss_lag_correlation(years, annual_amv, results)
+        if MAKE_SSS_CONDENSED_FIGURES:
+            results["condensed"] = plot_sss_condensed_comparisons(years, annual_amv, results)
+        if MAKE_LAG_ALIGNED_EOFS:
+            results["lag_aligned"] = plot_lag_aligned_sss_eofs(years, annual_amv, grid,
+                                                                stride, results)
     return results
+
+
+def analyze_eof_variable(years, annual_amv, blocks, grid, stride, variable):
+    # Check cell areas before reading all 95 years from the drive.
+    first_file = blocks[0][0]
+    area_info = get_eof_area(first_file, grid, stride)
+    fields = read_eof_fields(blocks, grid, stride, variable=variable)
+    return run_eofs(years, annual_amv, grid, first_file, fields, stride,
+                    area_info=area_info, variable=variable)
 
 
 # %% [markdown]
@@ -978,7 +1255,7 @@ def estimate_grid_areas(grid, stride):
 
 def get_eof_area(first_file, grid, stride):
     # Read TAREA outside Spyder so a stuck NetCDF call cannot freeze its kernel.
-    print("Reading SST grid-cell areas in a separate process.", flush=True)
+    print("Reading ocean grid-cell areas in a separate process.", flush=True)
     with tempfile.TemporaryDirectory(prefix="mesaclip_area_") as folder:
         output = Path(folder) / "area.npy"
         command = [sys.executable, str(SCRIPT_PATH), "--area-worker",
@@ -1030,19 +1307,22 @@ def main():
         plt.show()
         return {"years": years, "annual_amv": annual_amv, "spectrum": spectrum}
 
-    # Use every third grid point on each axis for the annual and seasonal SST EOFs.
+    # Use every third grid point on each axis for the annual and seasonal EOFs.
     stride = EOF_STRIDE
+    if not EOF_TARGETS or any(v not in VARIABLES for v in EOF_TARGETS):
+        raise ValueError('Set EOF_TARGETS to ("SST",), ("SSS",), or ("SST", "SSS").')
     if EOF_ONLY:
-        blocks = discover_files(DATA_FOLDER, "SST", years)
-        first_file = blocks[0][0]
-        grid = load_grid(first_file, ATLANTIC)
-        # Check the area weights first so I know they work before reading all seasons.
-        area_info = get_eof_area(first_file, grid, stride)
-        eof_fields = read_eof_fields(blocks, grid, stride)
-        eof_results = run_eofs(years, annual_amv, grid, first_file, eof_fields, stride, area_info)
+        eof_results = {}
+        for variable in dict.fromkeys(EOF_TARGETS):
+            blocks = discover_files(DATA_FOLDER, variable, years)
+            first_file = blocks[0][0]
+            grid = load_grid(first_file, ATLANTIC)
+            eof_results[variable] = analyze_eof_variable(
+                years, annual_amv, blocks, grid, stride, variable)
         plt.show()
         print("MESACLIP EOF analysis complete.", flush=True)
-        return {"years": years, "annual_amv": annual_amv, **eof_results}
+        return {"years": years, "annual_amv": annual_amv, "eofs": eof_results,
+                **eof_results.get("SST", {})}
 
     smoothed, threshold, positive, negative = select_phases(annual_amv)
     counts = (positive.sum(), negative.sum())
@@ -1071,16 +1351,20 @@ def main():
     core_summer, core_detrended, monthly_lag_r = plot_core_diagnostics(
         years, months, positive, negative, distance)
 
-    # Keep the earlier results if the EOF worker fails rather than losing the full run.
-    try:
-        eof_fields = read_eof_fields(blocks["SST"], grids["SST"], stride)
-        eof_results = run_eofs(years, annual_amv, grids["SST"], blocks["SST"][0][0], eof_fields, stride)
-    except Exception as error:
-        print(f"EOF did not finish: {error}", flush=True)
-        eof_results = {"eof_error": str(error)}
+    # Run each variable separately so both sets of EOFs do not have to stay in memory.
+    # Keep the other results if one of the EOF calculations fails.
+    eof_results = {}
+    eof_errors = {}
+    for variable in dict.fromkeys(EOF_TARGETS):
+        try:
+            eof_results[variable] = analyze_eof_variable(
+                years, annual_amv, blocks[variable], grids[variable], stride, variable)
+        except Exception as error:
+            print(f"{variable} EOF did not finish: {error}", flush=True)
+            eof_errors[variable] = str(error)
 
     plt.show()
-    if "eof_error" in eof_results:
+    if eof_errors:
         print("MESACLIP analysis finished except for the EOF.", flush=True)
     else:
         print("MESACLIP analysis complete.", flush=True)
@@ -1091,7 +1375,8 @@ def main():
         "seasonal_anomalies": maps, "grids": grids,
         "core_cell_distance_km": distance, "core_monthly": months,
         "core_jja": core_summer, "core_jja_detrended": core_detrended,
-        "monthly_lag_r": monthly_lag_r, **eof_results,}
+        "monthly_lag_r": monthly_lag_r, "eofs": eof_results,
+        "eof_errors": eof_errors, **eof_results.get("SST", {}),}
 
 
 # %% [markdown]
