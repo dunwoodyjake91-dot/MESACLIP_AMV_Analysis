@@ -1,0 +1,12 @@
+name: mesaclip
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - spyder
+  - numpy
+  - scipy
+  - matplotlib
+  - netcdf4
+  - cartopy
