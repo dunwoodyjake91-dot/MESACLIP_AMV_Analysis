@@ -22,7 +22,7 @@ Navigate to **BRCP85 Member 1 Ocean Monthly Files** and select **Web Download**.
 * SST: `*.pop.h.SST.*.nc`
 * SSS: `*.pop.h.SSS.*.nc`
 
-Each filter returns 10 NetCDF files spanning January 2006 through December 2100. The raw data files are stored locally and excluded from GitHub because of their size (approximately 16.5 GB for SST and 14.2 GB for SSS).
+Each filter returns 10 NetCDF files spanning January 2006 through December 2100. The raw data files are stored locally and excluded from GitHub because of their size (16.5 GB for SST and 14.2 GB for SSS).
 
 
 
@@ -31,9 +31,9 @@ Each filter returns 10 NetCDF files spanning January 2006 through December 2100.
 * Code: Python script, Jupyter notebook and Conda environment file.
 * Figures: Generated figures and PowerPoint presentation.
 * DATA: Saved AMV index and location for the downloaded NetCDF files.
-* 
 
-The analysis was developed in Spyder and converted to a Jupyter notebook for review. The Python script and notebook should be kept in the same folder. The data folder pathway must be adjusted in the run settings to match the location of the downloaded files.
+
+The data folder pathway must be adjusted in the run settings to match the location of the downloaded files.
 
 The Python analysis also requires the previously calculated MATLAB AMV index (`AMV_index_MESACLIP_BRCP85_member_1.mat`) in the data folder.
 
@@ -54,14 +54,14 @@ True/False settings are included in Section 2 to allow individual portions of th
 * EOF\_ONLY = True: Runs the annual and seasonal EOF analysis.
 * SPECTRUM\_ONLY = True: Runs only the spectral analysis.
 * MAKE\_COMPOSITE\_MAPS = False: Skips generating the positive and negative AMV anomaly maps.
-
+* EOF_TARGETS = ("SST", "SSS")
 
 
 To run the entire analysis, set EOF\_ONLY and SPECTRUM\_ONLY to False and MAKE\_COMPOSITE\_MAPS to True. The complete analysis may take several minutes depending on the computer.
 
 
 
-Before running the analysis, locate DATA\_FOLDER in Section 2 of the Python script or Jupyter notebook. Change this pathway to the folder on your computer containing the downloaded SST and SSS NetCDF files and the saved MATLAB AMV index (.mat file). This allows the script to locate and read the required data without modifying the rest of the code.
+Before running the analysis, locate DATA_FOLDER in Section 2 of the Python script or Jupyter notebook. Change this pathway to the folder on your computer containing the downloaded SST and SSS NetCDF files and the saved MATLAB AMV index (.mat file). This allows the script to locate and read the required data without modifying the rest of the code.
 
 
 
