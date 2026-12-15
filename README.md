@@ -8,22 +8,26 @@ This project examines Atlantic Multidecadal Variability (AMV) using the high res
 
 
 
-## Data
+## Model Output 
 
-Modeled data were obtained from the NSF NCAR Geoscience Data Exchange (GDEX). Monthly sea surface temperature (SST) and sea surface salinity (SSS) output from the high-resolution CESM MESACLIP RCP8.5 Member 1 simulation are used. The simulation spans 2006–2100 at a ocean resolution of 0.1°. This portion of the simulation is a future climate projection rather than a historical reconstruction.
+Model output can be obtained from the NSF NCAR Geoscience Data Exchange (GDEX). Monthly sea surface temperature (SST) and sea surface salinity (SSS) output from the high resolution CESM MESACLIP RCP8.5 Member 1 simulation are used. The simulation spans 2006–2100 at a ocean resolution of 0.1°. This portion of the simulation is a future climate projection rather than a historical reconstruction.
 
 
 
 * https://gdex.ucar.edu/datasets/d651009/ (General Webpage)
-* Model data: https://gdex.ucar.edu/datasets/d651009/dataaccess/?view=filelist\&gindex=143 (Filter List to Download Data)
+* Model Output: https://gdex.ucar.edu/datasets/d651009/dataaccess/?view=filelist\&gindex=143 (Filter List to Download Model Output)
 
 Navigate to **BRCP85 Member 1 Ocean Monthly Files** and select **Web Download**. Enter the following filters individually into the File name filter search bar:
 
 * SST: `*.pop.h.SST.*.nc`
 * SSS: `*.pop.h.SSS.*.nc`
 
-Each filter returns 10 NetCDF files spanning January 2006 through December 2100. The raw data files are stored locally and excluded from GitHub because of their size (16.5 GB for SST and 14.2 GB for SSS).
+Each filter returns 10 NetCDF files spanning January 2006 through December 2100. NetCDF model output files are stored locally and excluded from GitHub because of their size (16.5 GB for SST and 14.2 GB for SSS).
 
+
+### Temporary Cloud Access
+
+A temporary Google Drive link containing all required SST and SSS model output files is provided in the `DATA/Temp Data Folder.txt` file. This link will eventually be removed due to cloud storage limitations.
 
 
 ## Repository
